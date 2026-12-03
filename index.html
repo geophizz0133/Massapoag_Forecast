@@ -77,6 +77,7 @@
     </div>
     <div class="btns">
       <button class="btn" id="refreshBtn" onclick="refreshAll()">⟳ Refresh</button>
+      <button class="btn secondary" id="downloadBtn" onclick="downloadForecast()">⬇ Download forecast</button>
       <a class="btn secondary" href="forecast.html">Detailed Forecast</a>
     </div>
   </div>
@@ -770,6 +771,54 @@ async function refreshAll() {
 
 async function retryOM() { await fetchOMState(); stampRefresh(); renderAll(); }
 async function retryNWS() { await fetchNWSState(); stampRefresh(); renderAll(); }
+
+/* ---------- Forecast download (for race-day verification) ---------- */
+
+function buildForecastExport() {
+  const om = state.om || [], nws = state.nws || [];
+  const c = computeConsensus();
+  const maxima = {
+    wind: maxOf([...om.map(r => r.wind), ...nws.map(r => r.wind)]),
+    gust: maxOf([...om.map(r => r.gust), ...nws.map(r => r.gust)]),
+    precip: maxOf([...om.map(r => r.precip), ...nws.map(r => r.precip)]),
+    thunder: maxOf([...om.map(r => r.thunder), ...nws.map(r => r.thunder)])
+  };
+  const tuning = scowTuning(c.conWind);
+  const mode = lakeMode(c.conWind, c.conDir);
+  return {
+    page: "Lake Massapoag Sailing Dashboard",
+    location: "Lake Massapoag",
+    latitude: LAT, longitude: LON, timeZone: TZ, units: { wind: "mph", temp: "F", dir: "degrees" },
+    raceDate: todayNY(),
+    raceWindow: raceWindowLabel(),
+    raceHours: getRaceHours(),
+    savedAt: new Date().toISOString(),
+    lastRefresh: document.getElementById("lastRefresh").textContent,
+    sources: {
+      openMeteo: state.om ? "ok" : (state.omErr || "unavailable"),
+      nws: state.nws ? "ok" : (state.nwsErr || "unavailable")
+    },
+    rows: { openMeteo: state.om, nws: state.nws },
+    consensus: c,
+    status: state.om ? overallStatus(maxima) : null,
+    maxima,
+    tuningMode: tuning ? tuning.mode : null,
+    lakeMode: mode ? mode.name : null
+  };
+}
+
+function downloadForecast() {
+  const data = buildForecastExport();
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `massapoag-forecast-${data.raceDate}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  console.log("[Download] Saved forecast for", data.raceDate, data);
+}
 
 /* ---------- Built-in tests ---------- */
 
