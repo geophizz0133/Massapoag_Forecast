@@ -563,8 +563,8 @@ function computeConsensus() {
 
   let conDir = null, conWind = null, confidence = "Low", degraded = false;
   if (omDir != null && nwsDir != null) {
-    conDir = vectorMeanDir([omDir, nwsDir]);
-    conWind = mean([omWind, nwsWind]);
+    conDir = vectorMeanDir([omDir, nwsDir], [0.7 * omWind, 0.3 * nwsWind]);
+    conWind = 0.7 * omWind + 0.3 * nwsWind;
     const dd = angDiff(omDir, nwsDir);
     const sd = Math.abs(omWind - nwsWind);
     if (dd <= 30 && sd <= 3) confidence = "High";
