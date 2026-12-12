@@ -97,9 +97,9 @@
       <div class="detail" id="nwsDetail"></div>
     </div>
     <div class="src">
-      <div id="hrrrStatus" class="muted">⏳ HRRR Loading…</div>
-      <button class="btn small secondary" onclick="retryHRRR()">Retry</button>
-      <div class="detail" id="hrrrDetail"></div>
+      <div id="ecmwfStatus" class="muted">⏳ ECMWF Loading…</div>
+      <button class="btn small secondary" onclick="retryECMWF()">Retry</button>
+      <div class="detail" id="ecmwfDetail"></div>
     </div>
   </section>
 
@@ -261,7 +261,7 @@ const THRESHOLDS = {
 };
 
 const state = { om: null, nws: null, omErr: null, nwsErr: null, omLoading: false, nwsLoading: false,
-  hrrr: null, hrrrErr: null, hrrrLoading: false, omDay: null, nwsDay: null, hrrrDay: null };
+  ecmwf: null, ecmwfErr: null, ecmwfLoading: false, omDay: null, nwsDay: null, ecmwfDay: null };
 
 /* ---------- Utilities ---------- */
 
@@ -450,13 +450,14 @@ async function loadNWS() {
   return win;
 }
 
-/* ---------- HRRR (tracked third source; not part of the consensus) ---------- */
+/* ---------- ECMWF (tracked third source; not part of the consensus).
+   Open-Meteo's default at this location is already HRRR, so ECMWF is used as an independent model. ---------- */
 
-const HRRR_MODELS = ["ncep_hrrr_conus", "gfs_hrrr"];
+const ECMWF_MODELS = ["ecmwf_ifs", "ecmwf_ifs025"];
 
-async function loadHRRR() {
+async function loadECMWF() {
   let data = null, lastErr = null;
-  for (const model of HRRR_MODELS) {
+  for (const model of ECMWF_MODELS) {
     const params = new URLSearchParams({
       latitude: LAT, longitude: LON, models: model,
       hourly: "temperature_2m,wind_speed_10m,wind_gusts_10m,wind_direction_10m",
@@ -464,11 +465,11 @@ async function loadHRRR() {
       temperature_unit: "fahrenheit", wind_speed_unit: "mph"
     });
     try { data = await fetchJSON(`https://api.open-meteo.com/v1/forecast?${params}`); break; }
-    catch (e) { lastErr = e; console.warn(`[HRRR] Model ${model} failed:`, e.message); }
+    catch (e) { lastErr = e; console.warn(`[ECMWF] Model ${model} failed:`, e.message); }
   }
-  if (!data) throw lastErr || new Error("HRRR request failed");
+  if (!data) throw lastErr || new Error("ECMWF request failed");
   const h = data.hourly;
-  if (!h || !Array.isArray(h.time)) throw new Error("Malformed HRRR response");
+  if (!h || !Array.isArray(h.time)) throw new Error("Malformed ECMWF response");
   const rows = h.time.map((t, i) => {
     const m = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})/.exec(t);
     if (!m || h.wind_speed_10m[i] == null) return null;
@@ -480,9 +481,9 @@ async function loadHRRR() {
       temp: h.temperature_2m ? h.temperature_2m[i] : null
     };
   });
-  state.hrrrDay = rows.filter(Boolean);
-  const win = filterRaceWindow(rows, "HRRR");
-  if (!win.length) throw new Error("No HRRR hours for today's window yet (HRRR looks about 18 hours ahead)");
+  state.ecmwfDay = rows.filter(Boolean);
+  const win = filterRaceWindow(rows, "ECMWF");
+  if (!win.length) throw new Error("No ECMWF hours for today's window");
   return win;
 }
 
@@ -628,11 +629,11 @@ function renderSources() {
   else if (state.nwsErr) { n.className = "bad"; n.textContent = "❌ NWS Unavailable — Consensus Degraded"; nD.textContent = state.nwsErr; }
   else if (state.nws) { n.className = "ok"; n.textContent = "✅ NWS Connected"; nD.textContent = `${state.nws.length} race-window hours loaded`; }
 
-  const hs = document.getElementById("hrrrStatus");
-  const hD = document.getElementById("hrrrDetail");
-  if (state.hrrrLoading) { hs.className = "muted"; hs.textContent = "⏳ HRRR Loading…"; hD.textContent = ""; }
-  else if (state.hrrrErr) { hs.className = "bad"; hs.textContent = "❌ HRRR Unavailable (tracking only)"; hD.textContent = state.hrrrErr; }
-  else if (state.hrrr) { hs.className = "ok"; hs.textContent = "✅ HRRR Connected (tracked, not in consensus)"; hD.textContent = `${state.hrrr.length} race-window hours loaded`; }
+  const hs = document.getElementById("ecmwfStatus");
+  const hD = document.getElementById("ecmwfDetail");
+  if (state.ecmwfLoading) { hs.className = "muted"; hs.textContent = "⏳ ECMWF Loading…"; hD.textContent = ""; }
+  else if (state.ecmwfErr) { hs.className = "bad"; hs.textContent = "❌ ECMWF Unavailable (tracking only)"; hD.textContent = state.ecmwfErr; }
+  else if (state.ecmwf) { hs.className = "ok"; hs.textContent = "✅ ECMWF Connected (tracked, not in consensus)"; hD.textContent = `${state.ecmwf.length} race-window hours loaded`; }
 }
 
 function renderError() {
@@ -681,17 +682,17 @@ function computeConsensus() {
   console.log("[Consensus] Consensus direction:", conDir == null ? null : `${conDir.toFixed(1)}° (${degToCompass(conDir)})`, "wind:", conWind);
   console.log("[Consensus] Confidence level:", confidence, degraded ? "(degraded)" : "");
 
-  const hr = state.hrrr;
-  const hrrrDir = hr ? vectorMeanDir(hr.map(r => r.dir), hr.map(r => r.wind)) : null;
-  const hrrrWind = hr ? mean(hr.map(r => r.wind)) : null;
+  const hr = state.ecmwf;
+  const ecmwfDir = hr ? vectorMeanDir(hr.map(r => r.dir), hr.map(r => r.wind)) : null;
+  const ecmwfWind = hr ? mean(hr.map(r => r.wind)) : null;
   const omTemp = om ? mean(om.map(r => r.temp)) : null;
   const nwsTemp = nws ? mean(nws.map(r => r.temp)) : null;
-  const hrrrTemp = hr ? mean(hr.map(r => r.temp)) : null;
+  const ecmwfTemp = hr ? mean(hr.map(r => r.temp)) : null;
   const conTemp = omTemp != null && nwsTemp != null ? 0.7 * omTemp + 0.3 * nwsTemp : (omTemp != null ? omTemp : nwsTemp);
-  console.log("[Consensus] HRRR (tracked) direction:", hrrrDir, "wind:", hrrrWind, "· temps OM/NWS/HRRR:", omTemp, nwsTemp, hrrrTemp);
+  console.log("[Consensus] ECMWF (tracked) direction:", ecmwfDir, "wind:", ecmwfWind, "· temps OM/NWS/ECMWF:", omTemp, nwsTemp, ecmwfTemp);
 
   return { omDir, omWind, nwsDir, nwsWind, conDir, conWind, confidence, degraded,
-    hrrrDir, hrrrWind, omTemp, nwsTemp, hrrrTemp, conTemp };
+    ecmwfDir, ecmwfWind, omTemp, nwsTemp, ecmwfTemp, conTemp };
 }
 
 function renderConsensus(c) {
@@ -700,7 +701,7 @@ function renderConsensus(c) {
     row("Open-Meteo", c.omDir, c.omWind, c.omTemp, !!state.om) +
     row("NWS", c.nwsDir, c.nwsWind, c.nwsTemp, !!state.nws) +
     `<tr style="font-weight:700"><td>Consensus</td><td>${dirHTML(c.conDir)}</td><td>${fmt(c.conWind, " mph", 1)}</td><td>${fmt(c.conTemp, "°F")}</td></tr>` +
-    row('HRRR <span class="muted">(tracked, not in consensus)</span>', c.hrrrDir, c.hrrrWind, c.hrrrTemp, !!state.hrrr);
+    row('ECMWF <span class="muted">(tracked, not in consensus)</span>', c.ecmwfDir, c.ecmwfWind, c.ecmwfTemp, !!state.ecmwf);
   const conf = document.getElementById("confidence");
   conf.className = `pill ${c.confidence}`;
   conf.textContent = c.confidence;
@@ -864,11 +865,11 @@ async function fetchNWSState() {
   finally { state.nwsLoading = false; }
 }
 
-async function fetchHRRRState() {
-  state.hrrrLoading = true; state.hrrrErr = null; renderSources();
-  try { state.hrrr = await loadHRRR(); }
-  catch (e) { console.warn("[HRRR] Failure — tracking only, nothing else affected:", e); state.hrrr = null; state.hrrrErr = e.message || String(e); }
-  finally { state.hrrrLoading = false; }
+async function fetchECMWFState() {
+  state.ecmwfLoading = true; state.ecmwfErr = null; renderSources();
+  try { state.ecmwf = await loadECMWF(); }
+  catch (e) { console.warn("[ECMWF] Failure — tracking only, nothing else affected:", e); state.ecmwf = null; state.ecmwfErr = e.message || String(e); }
+  finally { state.ecmwfLoading = false; }
 }
 
 function stampRefresh() {
@@ -880,7 +881,7 @@ function stampRefresh() {
 async function refreshAll() {
   const btn = document.getElementById("refreshBtn");
   btn.disabled = true;
-  await Promise.all([fetchOMState(), fetchNWSState(), fetchHRRRState()]);
+  await Promise.all([fetchOMState(), fetchNWSState(), fetchECMWFState()]);
   stampRefresh();
   renderAll();
   btn.disabled = false;
@@ -888,7 +889,7 @@ async function refreshAll() {
 
 async function retryOM() { await fetchOMState(); stampRefresh(); renderAll(); }
 async function retryNWS() { await fetchNWSState(); stampRefresh(); renderAll(); }
-async function retryHRRR() { await fetchHRRRState(); stampRefresh(); renderAll(); }
+async function retryECMWF() { await fetchECMWFState(); stampRefresh(); renderAll(); }
 
 /* ---------- Forecast download (for race-day verification) ---------- */
 
@@ -908,7 +909,7 @@ function buildForecastExport() {
   if (isSunsetSeason() && ss) {
     const today = todayNY();
     const pick = rows => rows ? ss.hours.map(h => rows.find(r => r.date === today && r.hour === h && r.minute === 0)).filter(Boolean) : null;
-    const so = pick(state.omDay), sn = pick(state.nwsDay), sh = pick(state.hrrrDay);
+    const so = pick(state.omDay), sn = pick(state.nwsDay), sh = pick(state.ecmwfDay);
     const sd = (rs) => rs && rs.length ? vectorMeanDir(rs.map(r => r.dir), rs.map(r => r.wind)) : null;
     const sw = (rs) => rs && rs.length ? mean(rs.map(r => r.wind)) : null;
     const st = (rs) => rs && rs.length ? mean(rs.map(r => r.temp)) : null;
@@ -916,13 +917,13 @@ function buildForecastExport() {
     sunsetWindow = {
       sunset: ss.time, sunsetISO: ss.iso, hours: ss.hours,
       label: `${hourLabel(ss.hours[0])} – ${hourLabel(ss.hours[ss.hours.length - 1])}`,
-      rows: { openMeteo: so, nws: sn, hrrr: sh },
+      rows: { openMeteo: so, nws: sn, ecmwf: sh },
       summary: {
-        omWind: omW, nwsWind: nwW, hrrrWind: sw(sh),
+        omWind: omW, nwsWind: nwW, ecmwfWind: sw(sh),
         conWind: omW != null && nwW != null ? 0.7 * omW + 0.3 * nwW : (omW != null ? omW : nwW),
-        omDir: omD, nwsDir: nwD, hrrrDir: sd(sh),
+        omDir: omD, nwsDir: nwD, ecmwfDir: sd(sh),
         conDir: omD != null && nwD != null ? vectorMeanDir([omD, nwD], [0.7 * omW, 0.3 * nwW]) : (omD != null ? omD : nwD),
-        omTemp: st(so), nwsTemp: st(sn), hrrrTemp: st(sh)
+        omTemp: st(so), nwsTemp: st(sn), ecmwfTemp: st(sh)
       }
     };
   }
@@ -940,9 +941,9 @@ function buildForecastExport() {
     sources: {
       openMeteo: state.om ? "ok" : (state.omErr || "unavailable"),
       nws: state.nws ? "ok" : (state.nwsErr || "unavailable"),
-      hrrr: state.hrrr ? "ok" : (state.hrrrErr || "unavailable")
+      ecmwf: state.ecmwf ? "ok" : (state.ecmwfErr || "unavailable")
     },
-    rows: { openMeteo: state.om, nws: state.nws, hrrr: state.hrrr },
+    rows: { openMeteo: state.om, nws: state.nws, ecmwf: state.ecmwf },
     consensus: c,
     status: state.om ? overallStatus(maxima) : null,
     maxima,
